@@ -1,0 +1,597 @@
+"""
+Algoritmo de Floyd-Warshall con interfaz gráfica (tkinter)
+Encuentra los caminos más cortos entre TODOS los pares de nodos.
+Ejecutar: python floyd_gui.py
+Requiere: Python 3.x (tkinter incluido)
+"""
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+import math
+import copy
+
+# ─────────────────────────────────────────
+#  Paleta de colores
+# ─────────────────────────────────────────
+BG          = "#f7f5f0"
+PANEL_BG    = "#ffffff"
+CARD_BG     = "#f0ede8"
+BORDER      = "#ddd8d0"
+ACCENT      = "#c0392b"
+ACCENT2     = "#2980b9"
+ACCENT3     = "#27ae60"
+WARN        = "#e67e22"
+TEXT_MAIN   = "#1a1a1a"
+TEXT_DIM    = "#888480"
+TEXT_MUTED  = "#bbb8b0"
+
+NODE_DEFAULT  = "#ffffff"
+NODE_STROKE   = "#bbb8b0"
+NODE_K        = "#fff3e0"
+NODE_K_STROKE = "#e67e22"
+NODE_PATH     = "#e8f4fd"
+NODE_P_STROKE = "#2980b9"
+NODE_DONE     = "#eafaf1"
+NODE_D_STROKE = "#27ae60"
+
+EDGE_DEFAULT  = "#ddd8d0"
+EDGE_ACTIVE   = "#e67e22"
+EDGE_PATH     = "#2980b9"
+EDGE_IMPROVED = "#27ae60"
+
+INF = float('inf')
+
+
+# ─────────────────────────────────────────
+#  Lógica del algoritmo Floyd-Warshall
+# ─────────────────────────────────────────
+
+class FloydWarshall:
+    def __init__(self, nodos, aristas):
+        self.nodos = sorted(nodos)
+        self.n = len(self.nodos)
+        self.idx = {n: i for i, n in enumerate(self.nodos)}
+
+        # Inicializar matrices
+        self.dist = [[INF]*self.n for _ in range(self.n)]
+        self.next = [[None]*self.n for _ in range(self.n)]
+
+        for i in range(self.n):
+            self.dist[i][i] = 0
+
+        for u, v, w in aristas:
+            i, j = self.idx[u], self.idx[v]
+            if w < self.dist[i][j]:
+                self.dist[i][j] = w
+                self.dist[j][i] = w
+                self.next[i][j] = v
+                self.next[j][i] = u
+
+        for i in range(self.n):
+            for j in range(self.n):
+                if self.dist[i][j] < INF and i != j and self.next[i][j] is None:
+                    self.next[i][j] = self.nodos[j]
+
+    def ejecutar_pasos(self):
+        """Genera todos los pasos de la iteración k,i,j para animar."""
+        dist = copy.deepcopy(self.dist)
+        next_ = copy.deepcopy(self.next)
+        pasos = []
+
+        for k in range(self.n):
+            nk = self.nodos[k]
+            for i in range(self.n):
+                for j in range(self.n):
+                    if dist[i][k] == INF or dist[k][j] == INF:
+                        continue
+                    nueva = dist[i][k] + dist[k][j]
+                    mejorado = nueva < dist[i][j]
+                    if mejorado:
+                        dist[i][j] = nueva
+                        dist[j][i] = nueva
+                        next_[i][j] = next_[i][k]
+                        next_[j][i] = next_[j][k]
+                    pasos.append({
+                        'k': k, 'i': i, 'j': j,
+                        'nk': nk,
+                        'ni': self.nodos[i],
+                        'nj': self.nodos[j],
+                        'mejorado': mejorado,
+                        'dist': copy.deepcopy(dist),
+                        'next': copy.deepcopy(next_),
+                        'via': dist[i][k] if dist[i][k] < INF else None,
+                        'total': nueva if mejorado else None,
+                    })
+
+        return pasos, dist, next_
+
+    def reconstruir_camino(self, next_, src, dst):
+        i, j = self.idx.get(src), self.idx.get(dst)
+        if i is None or j is None:
+            return []
+        if self.dist[i][j] == INF:
+            return []
+        camino = [src]
+        cur = src
+        for _ in range(self.n + 1):
+            nxt = next_[self.idx[cur]][self.idx[dst]]
+            if nxt is None:
+                break
+            camino.append(nxt)
+            cur = nxt
+            if cur == dst:
+                break
+        return camino if camino[-1] == dst else []
+
+
+# ─────────────────────────────────────────
+#  Aplicación principal
+# ─────────────────────────────────────────
+
+class FloydApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Floyd-Warshall — Todos los caminos más cortos")
+        self.configure(bg=BG)
+        self.resizable(True, True)
+        self.minsize(980, 600)
+
+        # Estado
+        self.aristas_raw = []
+        self.posiciones = {}
+        self.fw = None
+        self.pasos = []
+        self.paso_actual = 0
+        self.animando = False
+        self.after_id = None
+        self.dist_final = None
+        self.next_final = None
+        self.paso_vis = None   # último paso renderizado
+
+        self._cargar_ejemplo()
+        self._construir_ui()
+        self._reconstruir_fw()
+        self._dibujar()
+
+    # ── Ejemplo ───────────────────────────
+
+    def _cargar_ejemplo(self):
+        self.nodos_set = {'A','B','C','D','E','F','G'}
+        self.aristas_raw = [
+            ('A','B',4),('A','C',2),
+            ('B','D',5),('B','E',3),
+            ('C','D',7),('C','F',1),
+            ('D','E',2),('D','G',8),
+            ('E','G',6),('F','G',3),
+        ]
+        self.posiciones = {
+            'A':(90,190),'B':(230,70),'C':(230,310),
+            'D':(370,190),'E':(370,70),'F':(510,310),'G':(600,190),
+        }
+
+    def _reconstruir_fw(self):
+        self.fw = FloydWarshall(self.nodos_set, self.aristas_raw)
+
+    # ── UI ────────────────────────────────
+
+    def _construir_ui(self):
+        # Header
+        hdr = tk.Frame(self, bg=BG)
+        hdr.pack(fill='x', padx=20, pady=(14,0))
+        tk.Label(hdr, text="FLOYD–WARSHALL",
+                 font=("Georgia", 20, "bold"), fg=ACCENT, bg=BG).pack(side='left')
+        tk.Label(hdr, text="  todos los caminos mínimos",
+                 font=("Georgia", 11, "italic"), fg=TEXT_DIM, bg=BG).pack(side='left', pady=4)
+
+        # Notebook (pestañas)
+        style = ttk.Style()
+        style.theme_use('clam')
+        style.configure("TNotebook", background=BG, borderwidth=0)
+        style.configure("TNotebook.Tab", background=CARD_BG, foreground=TEXT_DIM,
+                        font=("Georgia",10), padding=[12,5])
+        style.map("TNotebook.Tab", background=[('selected', PANEL_BG)],
+                  foreground=[('selected', ACCENT)])
+
+        nb = ttk.Notebook(self)
+        nb.pack(fill='both', expand=True, padx=16, pady=10)
+
+        # Pestaña 1: Visualizador
+        tab_vis = tk.Frame(nb, bg=BG)
+        nb.add(tab_vis, text="  Visualizador  ")
+        self._construir_tab_vis(tab_vis)
+
+        # Pestaña 2: Matriz
+        tab_mat = tk.Frame(nb, bg=PANEL_BG)
+        nb.add(tab_mat, text="  Matriz de distancias  ")
+        self._construir_tab_matriz(tab_mat)
+        self.nb = nb
+        self.tab_mat = tab_mat
+
+    # ── Tab 1: Visualizador ───────────────
+
+    def _construir_tab_vis(self, parent):
+        parent.columnconfigure(0, weight=3)
+        parent.columnconfigure(1, weight=1)
+        parent.rowconfigure(0, weight=1)
+
+        # Canvas
+        cf = tk.Frame(parent, bg=BORDER)
+        cf.grid(row=0, column=0, sticky='nsew', padx=(0,8), pady=4)
+        self.canvas = tk.Canvas(cf, bg=PANEL_BG, highlightthickness=0, cursor='crosshair')
+        self.canvas.pack(fill='both', expand=True, padx=1, pady=1)
+        self.canvas.bind("<Configure>", lambda e: self._dibujar())
+
+        # Panel derecho
+        p = tk.Frame(parent, bg=PANEL_BG)
+        p.grid(row=0, column=1, sticky='nsew', pady=4)
+        self._construir_panel(p)
+
+    def _construir_panel(self, p):
+        pad = {'padx':14, 'pady':5}
+
+        self._sec(p, "EJECUTAR")
+        tk.Label(p, text="Nodo intermedio (k)", font=("Georgia",9), fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.lbl_k = tk.Label(p, text="—", font=("Georgia",14,"bold"), fg=ACCENT, bg=PANEL_BG)
+        self.lbl_k.pack(anchor='w', padx=14)
+
+        tk.Label(p, text="Velocidad (ms/paso)", font=("Georgia",9), fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.vel_var = tk.IntVar(value=80)
+        self.vel_lbl = tk.Label(p, text="80 ms", font=("Georgia",9), fg=ACCENT2, bg=PANEL_BG)
+        self.vel_lbl.pack(anchor='e', padx=14)
+        tk.Scale(p, from_=20, to=800, orient='horizontal', variable=self.vel_var,
+                 bg=PANEL_BG, fg=TEXT_DIM, troughcolor=BORDER, activebackground=ACCENT,
+                 highlightthickness=0, bd=0, sliderlength=12,
+                 command=lambda v: self.vel_lbl.config(text=f"{int(float(v))} ms")
+                 ).pack(fill='x', padx=14)
+
+        bf = tk.Frame(p, bg=PANEL_BG)
+        bf.pack(fill='x', padx=14, pady=(8,4))
+        self.btn_run  = self._btn(bf, "▶  Ejecutar todo",   self._ejecutar, ACCENT)
+        self.btn_paso = self._btn(bf, "⏭  Paso a paso",     self._paso_manual, ACCENT2)
+        self.btn_rst  = self._btn(bf, "↺  Reiniciar",       self._reiniciar, TEXT_DIM)
+        for b in (self.btn_run, self.btn_paso, self.btn_rst):
+            b.pack(fill='x', pady=2)
+
+        self._sec(p, "ESTADO")
+        self.lbl_estado = tk.Label(p, text="—", font=("Georgia",10),
+                                   fg=TEXT_MAIN, bg=PANEL_BG, wraplength=190, justify='left')
+        self.lbl_estado.pack(anchor='w', **pad)
+
+        self._sec(p, "CONSULTAR CAMINO")
+        tk.Label(p, text="Desde", font=("Georgia",9), fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.combo_src = self._combo(p); self.combo_src.pack(fill='x', **pad)
+        tk.Label(p, text="Hasta", font=("Georgia",9), fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.combo_dst = self._combo(p); self.combo_dst.pack(fill='x', **pad)
+        self._btn(p, "🔍 Ver camino", self._ver_camino, ACCENT3).pack(fill='x', padx=14, pady=4)
+        self.lbl_camino = tk.Label(p, text="", font=("Georgia",10,"bold"),
+                                   fg=ACCENT2, bg=PANEL_BG, wraplength=190, justify='left')
+        self.lbl_camino.pack(anchor='w', **pad)
+
+        self._sec(p, "AGREGAR ARISTA")
+        af = tk.Frame(p, bg=PANEL_BG)
+        af.pack(fill='x', padx=14, pady=(4,4))
+        af.columnconfigure((0,1,2), weight=1)
+        self.e_u = self._entry(af, "U"); self.e_u.grid(row=0, column=0, padx=(0,3), sticky='ew')
+        self.e_v = self._entry(af, "V"); self.e_v.grid(row=0, column=1, padx=3, sticky='ew')
+        self.e_w = self._entry(af, "W"); self.e_w.grid(row=0, column=2, padx=(3,0), sticky='ew')
+        self._btn(af, "+ Agregar", self._agregar, WARN).grid(row=1, column=0, columnspan=3, sticky='ew', pady=(6,0))
+
+        self._actualizar_combos()
+
+    # ── Tab 2: Matriz ─────────────────────
+
+    def _construir_tab_matriz(self, parent):
+        tk.Label(parent, text="Matriz de distancias mínimas (todos los pares)",
+                 font=("Georgia",11,"italic"), fg=TEXT_DIM, bg=PANEL_BG).pack(pady=(12,4))
+        self.mat_frame = tk.Frame(parent, bg=PANEL_BG)
+        self.mat_frame.pack(fill='both', expand=True, padx=20, pady=8)
+        self._actualizar_matriz()
+
+    def _actualizar_matriz(self, dist=None):
+        for w in self.mat_frame.winfo_children():
+            w.destroy()
+        if self.fw is None:
+            return
+        nodos = self.fw.nodos
+        if dist is None:
+            dist = self.fw.dist
+
+        # Encabezado
+        tk.Label(self.mat_frame, text="", width=4, bg=PANEL_BG,
+                 font=("Courier New",10)).grid(row=0, column=0)
+        for j, nj in enumerate(nodos):
+            tk.Label(self.mat_frame, text=nj, width=6, bg=CARD_BG,
+                     font=("Courier New",10,"bold"), fg=ACCENT,
+                     relief='flat', pady=4).grid(row=0, column=j+1, padx=1, pady=1)
+
+        for i, ni in enumerate(nodos):
+            tk.Label(self.mat_frame, text=ni, width=4, bg=CARD_BG,
+                     font=("Courier New",10,"bold"), fg=ACCENT,
+                     relief='flat', padx=4).grid(row=i+1, column=0, padx=1, pady=1)
+            for j, nj in enumerate(nodos):
+                v = dist[i][j]
+                txt = "0" if v == 0 else ("∞" if v == INF else str(int(v)))
+                bg = CARD_BG if i != j else "#f9f9f9"
+                fg = TEXT_MUTED if v == INF else (ACCENT3 if v == 0 else TEXT_MAIN)
+                if v not in (0, INF) and v == min(r[j] for r in dist if r[j] < INF):
+                    fg = ACCENT2
+                tk.Label(self.mat_frame, text=txt, width=6, bg=bg,
+                         font=("Courier New",10), fg=fg,
+                         relief='flat', pady=3).grid(row=i+1, column=j+1, padx=1, pady=1)
+
+    # ── Widgets helpers ───────────────────
+
+    def _sec(self, parent, txt):
+        tk.Frame(parent, bg=BORDER, height=1).pack(fill='x', padx=14, pady=(10,3))
+        tk.Label(parent, text=txt, font=("Georgia",8,"bold"),
+                 fg=TEXT_MUTED, bg=PANEL_BG).pack(anchor='w', padx=14)
+
+    def _combo(self, parent):
+        style = ttk.Style()
+        style.configure("F.TCombobox", fieldbackground=CARD_BG, background=CARD_BG,
+                        foreground=TEXT_MAIN)
+        cb = ttk.Combobox(parent, state='readonly', font=("Georgia",11), style="F.TCombobox")
+        return cb
+
+    def _btn(self, parent, txt, cmd, color):
+        return tk.Button(parent, text=txt, command=cmd,
+                         font=("Georgia",10), fg=color, bg=CARD_BG,
+                         activebackground=BORDER, activeforeground=color,
+                         relief='flat', bd=0, padx=8, pady=5, cursor='hand2')
+
+    def _entry(self, parent, ph):
+        e = tk.Entry(parent, font=("Georgia",11), bg=CARD_BG, fg=TEXT_MAIN,
+                     insertbackground=TEXT_MAIN, relief='flat', bd=3,
+                     highlightthickness=1, highlightbackground=BORDER,
+                     highlightcolor=ACCENT, width=5)
+        e.insert(0, ph)
+        e.bind("<FocusIn>",  lambda ev, en=e, p=ph: en.delete(0,'end') if en.get()==p else None)
+        e.bind("<FocusOut>", lambda ev, en=e, p=ph: en.insert(0,p) if not en.get() else None)
+        return e
+
+    # ── Dibujo del grafo ──────────────────
+
+    def _dibujar(self, paso=None, camino=None):
+        self.canvas.delete('all')
+        W = self.canvas.winfo_width() or 700
+        H = self.canvas.winfo_height() or 400
+        if not self.posiciones:
+            return
+
+        xs = [p[0] for p in self.posiciones.values()]
+        ys = [p[1] for p in self.posiciones.values()]
+        mx, my = min(xs), min(ys)
+        rx, ry = max(xs)-mx or 1, max(ys)-my or 1
+        mg = 60
+        def sc(x, y):
+            return mg + (x-mx)/rx*(W-2*mg), mg + (y-my)/ry*(H-2*mg)
+
+        ni = paso['ni'] if paso else None
+        nj = paso['nj'] if paso else None
+        nk = paso['nk'] if paso else None
+        mejorado = paso['mejorado'] if paso else False
+        camino_set  = set(camino) if camino else set()
+        camino_edges = set()
+        if camino:
+            for x in range(len(camino)-1):
+                camino_edges.add((min(camino[x],camino[x+1]), max(camino[x],camino[x+1])))
+
+        # Aristas
+        mostradas = set()
+        for u, v, w in self.aristas_raw:
+            key = (min(u,v), max(u,v))
+            if key in mostradas:
+                continue
+            mostradas.add(key)
+            x1, y1 = sc(*self.posiciones[u])
+            x2, y2 = sc(*self.posiciones[v])
+
+            if key in camino_edges:
+                color, width = EDGE_PATH, 3
+            elif paso and {u,v} == {ni, nk} or {u,v} == {nk, nj}:
+                color, width = (EDGE_IMPROVED if mejorado else EDGE_ACTIVE), 2.5
+            else:
+                color, width = EDGE_DEFAULT, 1.5
+
+            self.canvas.create_line(x1,y1,x2,y2, fill=color, width=width, smooth=True)
+            mpx, mpy = (x1+x2)/2, (y1+y2)/2
+            dx, dy = x2-x1, y2-y1
+            ln = math.hypot(dx,dy) or 1
+            ox, oy = -dy/ln*14, dx/ln*14
+            fc = WARN if (paso and ({u,v}=={ni,nk} or {u,v}=={nk,nj})) else TEXT_DIM
+            self.canvas.create_text(mpx+ox, mpy+oy, text=str(w),
+                font=("Georgia",9,"bold"), fill=fc)
+
+        # Nodos
+        R = 22
+        for nodo, (px,py) in self.posiciones.items():
+            x, y = sc(px, py)
+            if nodo in camino_set:
+                fill, stroke, lw = NODE_PATH, NODE_P_STROKE, 2.5
+            elif paso and nodo == nk:
+                fill, stroke, lw = NODE_K, NODE_K_STROKE, 2.5
+            elif paso and nodo in (ni, nj):
+                fill, stroke, lw = NODE_PATH, NODE_P_STROKE, 2
+            else:
+                fill, stroke, lw = NODE_DEFAULT, NODE_STROKE, 1.5
+
+            self.canvas.create_oval(x-R, y-R, x+R, y+R,
+                fill=fill, outline=stroke, width=lw)
+            self.canvas.create_text(x, y, text=nodo,
+                font=("Georgia",13,"bold"), fill=TEXT_MAIN)
+
+            # Mostrar dist actual
+            if paso and self.fw:
+                idx_n = self.fw.idx.get(nodo)
+                if idx_n is not None:
+                    d_row = paso['dist'][idx_n]
+                    # mostrar distancia desde ni hacia este nodo
+                    idx_i = self.fw.idx.get(ni) if ni else None
+                    if idx_i is not None:
+                        dv = d_row[idx_i] if idx_i < len(d_row) else INF
+                        if dv < INF:
+                            self.canvas.create_text(x, y+R+11, text=f"{int(dv)}",
+                                font=("Georgia",8), fill=ACCENT2)
+
+        # Leyenda del paso
+        if paso:
+            txt = f"k={nk}  |  {ni} → {nj}"
+            sub = f"{'✓ mejorado: ' + str(int(paso['dist'][self.fw.idx[ni]][self.fw.idx[nj]])) if mejorado else 'sin cambio'}"
+            self.canvas.create_rectangle(8, H-52, 260, H-8, fill=CARD_BG, outline=BORDER)
+            self.canvas.create_text(16, H-38, text=txt, anchor='w',
+                font=("Georgia",10,"bold"), fill=ACCENT if mejorado else TEXT_DIM)
+            self.canvas.create_text(16, H-20, text=sub, anchor='w',
+                font=("Georgia",9), fill=ACCENT3 if mejorado else TEXT_MUTED)
+
+    # ── Controles ─────────────────────────
+
+    def _actualizar_combos(self):
+        ns = sorted(self.nodos_set)
+        self.combo_src['values'] = ns
+        self.combo_dst['values'] = ns
+        if ns:
+            self.combo_src.set(ns[0])
+            self.combo_dst.set(ns[-1])
+
+    def _ejecutar(self):
+        if not self.fw:
+            return
+        self._detener()
+        self.pasos, self.dist_final, self.next_final = self.fw.ejecutar_pasos()
+        self.paso_actual = 0
+        self.animando = True
+        self.btn_run.config(state='disabled')
+        self.btn_paso.config(state='normal')
+        self.lbl_camino.config(text="")
+        self._animar()
+
+    def _animar(self):
+        if not self.animando:
+            return
+        if self.paso_actual < len(self.pasos):
+            p = self.pasos[self.paso_actual]
+            self.paso_vis = p
+            self._dibujar(paso=p)
+            self.lbl_k.config(text=p['nk'])
+            estado = f"k={p['nk']}  i={p['ni']}  j={p['nj']}\n"
+            if p['mejorado']:
+                estado += f"✓ dist[{p['ni']}][{p['nj']}] mejorada → {int(p['dist'][self.fw.idx[p['ni']]][self.fw.idx[p['nj']]])}"
+            else:
+                estado += "Sin mejora"
+            self.lbl_estado.config(text=estado, fg=ACCENT3 if p['mejorado'] else TEXT_DIM)
+            self.paso_actual += 1
+            self.after_id = self.after(self.vel_var.get(), self._animar)
+        else:
+            self._finalizar()
+
+    def _paso_manual(self):
+        if not self.pasos:
+            self.pasos, self.dist_final, self.next_final = self.fw.ejecutar_pasos()
+            self.paso_actual = 0
+            self.btn_paso.config(state='normal')
+            self.btn_run.config(state='disabled')
+
+        self._detener()
+        if self.paso_actual < len(self.pasos):
+            p = self.pasos[self.paso_actual]
+            self.paso_vis = p
+            self._dibujar(paso=p)
+            self.lbl_k.config(text=p['nk'])
+            estado = f"k={p['nk']}  i={p['ni']}  j={p['nj']}\n"
+            if p['mejorado']:
+                estado += f"✓ dist[{p['ni']}][{p['nj']}] → {int(p['dist'][self.fw.idx[p['ni']]][self.fw.idx[p['nj']]])}"
+            else:
+                estado += "Sin mejora"
+            self.lbl_estado.config(text=estado, fg=ACCENT3 if p['mejorado'] else TEXT_DIM)
+            self.paso_actual += 1
+        else:
+            self._finalizar()
+
+    def _finalizar(self):
+        self.animando = False
+        self.btn_run.config(state='normal')
+        self.btn_paso.config(state='disabled')
+        self.lbl_k.config(text="✓")
+        self.lbl_estado.config(text="Algoritmo completado.\nConsulta caminos abajo.", fg=ACCENT3)
+        self._dibujar()
+        self._actualizar_matriz(self.dist_final)
+
+    def _reiniciar(self):
+        self._detener()
+        self.pasos = []
+        self.paso_actual = 0
+        self.dist_final = None
+        self.next_final = None
+        self.paso_vis = None
+        self.lbl_k.config(text="—")
+        self.lbl_estado.config(text="—", fg=TEXT_MAIN)
+        self.lbl_camino.config(text="")
+        self.btn_run.config(state='normal')
+        self.btn_paso.config(state='disabled')
+        self._dibujar()
+        self._actualizar_matriz()
+
+    def _detener(self):
+        self.animando = False
+        if self.after_id:
+            self.after_cancel(self.after_id)
+            self.after_id = None
+
+    def _ver_camino(self):
+        if not self.dist_final or not self.next_final:
+            messagebox.showinfo("Atención", "Primero ejecuta el algoritmo.")
+            return
+        src = self.combo_src.get()
+        dst = self.combo_dst.get()
+        if src == dst:
+            self.lbl_camino.config(text="Mismo nodo")
+            return
+        camino = self.fw.reconstruir_camino(self.next_final, src, dst)
+        if camino:
+            i, j = self.fw.idx[src], self.fw.idx[dst]
+            d = int(self.dist_final[i][j])
+            self.lbl_camino.config(text=f"{'  →  '.join(camino)}\ndist: {d}", fg=ACCENT2)
+            self._dibujar(camino=camino)
+        else:
+            self.lbl_camino.config(text="Sin camino disponible", fg=ACCENT)
+            self._dibujar()
+
+    def _agregar(self):
+        u = self.e_u.get().strip().upper()
+        v = self.e_v.get().strip().upper()
+        w_str = self.e_w.get().strip()
+        if u in ('U','') or v in ('V','') or w_str in ('W',''):
+            messagebox.showwarning("Error", "Completa U, V y W.")
+            return
+        try:
+            w = int(w_str)
+            if w <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Error", "El peso debe ser un entero positivo.")
+            return
+
+        self.aristas_raw.append((u, v, w))
+        self.nodos_set.add(u)
+        self.nodos_set.add(v)
+
+        for nodo in (u, v):
+            if nodo not in self.posiciones:
+                angle = len(self.posiciones) * (2*math.pi / max(len(self.posiciones)+1, 8))
+                cx, cy, r = 350, 200, 160
+                self.posiciones[nodo] = (cx + r*math.cos(angle), cy + r*math.sin(angle))
+
+        self._reconstruir_fw()
+        self._actualizar_combos()
+        self._reiniciar()
+        messagebox.showinfo("Listo", f"Arista {u} —({w})— {v} agregada.")
+
+
+# ─────────────────────────────────────────
+#  Punto de entrada
+# ─────────────────────────────────────────
+
+if __name__ == '__main__':
+    app = FloydApp()
+    app.geometry("1060x640")
+    app.mainloop()
